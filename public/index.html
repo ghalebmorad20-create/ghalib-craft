@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>غالب كرافت | لعبة مكعبات وسيارات أونلاين</title>
+<meta name="description" content="غالب كرافت: لعبة عربية تبني فيها بالمكعبات وتسوق السيارات مع أصحابك أونلاين.">
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Tajawal:wght@500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;font-family:Tajawal,sans-serif}
+body{overflow:hidden;background:#7ec8f2;touch-action:none;user-select:none}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:linear-gradient(#59b4ee 60%,#5da83a 60% 72%,#7a4f2b 72%);z-index:5}
+h1{font:clamp(56px,14vw,120px) Lalezar,sans-serif;color:#ffd23f;text-shadow:0 6px 0 #7a4f2b,0 12px 0 #222}
+button,input{font-size:20px;padding:12px 22px;border:3px solid #222;border-radius:6px}
+button{background:#ffd23f;font-weight:700;box-shadow:0 5px 0 #222;cursor:pointer}
+input{width:260px;background:#fff}
+[hidden]{display:none!important}
+#hud{position:fixed;top:8px;right:8px;background:#fffd;padding:8px;border-radius:8px;max-width:220px}
+#hud input{width:120px;font-size:14px;padding:5px}#hud button{font-size:14px;padding:5px 9px;box-shadow:none}
+#pad{position:fixed;bottom:12px;left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+#pad button{padding:12px 16px;opacity:.9;touch-action:none}
+#msg{color:#a00000;background:#fff;padding:4px 10px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="screen" id="s1"><h1>غالب كرافت</h1><button onclick="show('s2')">ابدأ للعب</button></div>
+<div class="screen" id="s2" hidden><h1>كيف بدك تلعب؟</h1><button onclick="choose(true)">أونلاين</button><button onclick="choose(false)">أوفلاين</button></div>
+<div class="screen" id="s3" hidden><input id="name" placeholder="اسمك" maxlength="16"><input id="pass" type="password" placeholder="كلمة المرور"><button onclick="login()">ادخل اللعبة</button><p id="msg" hidden></p></div>
+<div id="hud" hidden><p id="info"></p><div id="fbox"><input id="fname" placeholder="اسم صاحبك"><button onclick="tx({t:'add',name:fname.value.trim()})">أضف</button><div id="flist"></div></div></div>
+<div id="pad" hidden><button data-k="KeyW">▲</button><button data-k="KeyS">▼</button><button data-k="KeyA">يسار</button><button data-k="KeyD">يمين</button><button data-k="KeyE">السيارة</button><button data-k="KeyB">ابنِ</button><button data-k="KeyX">اكسر</button><button data-k="KeyC">اللون</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let isOnline,ws,started=false,color=0,inCar=false,angle=0,speed=0,sent=0;
+const keys={},blocks=new Map(),others=new Map(),COL=[0x5da83a,0x8b5a2b,0x9a9a9a,0xd94a38,0xffd23f],NAMES=['أخضر','بني','حجر','أحمر','أصفر'];
+function show(id){['s1','s2','s3'].forEach(s=>$(s).hidden=s!==id)}
+function choose(o){isOnline=o;if(o)show('s3');else{start();load()}}
+function tx(m){if(ws&&ws.readyState===1)ws.send(JSON.stringify(m))}
+function say(t){$('msg').textContent=t;$('msg').hidden=false;if(started)alert(t)}
+function login(){
+  if(ws)ws.close();
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>tx({t:'login',name:$('name').value,pass:$('pass').value});
+  ws.onerror=()=>say('ما قدرنا نتصل بالسيرفر');
+  ws.onclose=()=>{if(started&&isOnline)$('info').textContent='انقطع الاتصال، حدّث الصفحة'};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='ok'){start();for(const k in m.blocks)setBlock(k,m.blocks[k])}
+    if(m.t==='err'||m.t==='note')say(m.msg);
+    if(m.t==='block')setBlock(m.k,m.c);
+    if(m.t==='bye'&&others.has(m.name)){scene.remove(others.get(m.name));others.delete(m.name)}
+    if(m.t==='pos'){let o=others.get(m.name);
+      if(!o||o.userData.car!==m.car){if(o)scene.remove(o);o=m.car?car(0x2b6cd4):person(0x2b6cd4);o.userData.car=m.car;o.add(label(m.name));scene.add(o);others.set(m.name,o)}
+      o.position.set(m.x,0,m.z);o.rotation.y=m.r}
+    if(m.t==='friends'){$('flist').textContent='';m.list.forEach(f=>{const b=document.createElement('button');b.textContent=f.name+(f.on?' (متصل، روح عنده)':' (غير متصل)');
+      b.onclick=()=>{const o=others.get(f.name);if(o)me.position.set(o.position.x+3,0,o.position.z)};$('flist').append(b)})}
+  };
+}
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x7ec8f2);scene.fog=new THREE.Fog(0x7ec8f2,40,90);
+const cam=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,200),R=new THREE.WebGLRenderer({antialias:true});
+R.setSize(innerWidth,innerHeight);R.shadowMap.enabled=true;document.body.prepend(R.domElement);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)};
+scene.add(new THREE.HemisphereLight(0xffffff,0x557744,.8));
+const sun=new THREE.DirectionalLight(0xfff2d0,.7);sun.position.set(20,40,10);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-50,right:50,top:50,bottom:-50});sun.shadow.mapSize.set(2048,2048);scene.add(sun);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function box(w,h,d,c,x=0,y=0,z=0){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;return m}
+const ground=box(100,1,100,0x6cbb45,0,-.5,0);scene.add(ground,box(8,.02,100,0x444444,0,.01,0));
+for(let z=-48;z<50;z+=6)scene.add(box(.3,.02,2.5,0xffffff,0,.03,z));
+for(let i=0;i<60;i++){const x=(i%2?1:-1)*(9+i*17%38),z=i*29%96-48;scene.add(box(1,3,1,0x7a4f2b,x,1.5,z),box(3,2,3,0x2f7d32,x,4,z),box(1.6,1,1.6,0x3b9140,x,5.5,z))}
+function car(c){const g=new THREE.Group();g.add(box(2,.7,3.6,c,0,.8,0),box(1.8,.7,1.8,0xbfe6ff,0,1.5,-.2),box(1.9,.15,1.9,c,0,1.92,-.2));
+  for(const x of[-1,1])for(const z of[-1.2,1.2])g.add(box(.35,.8,.8,0x1b1b1b,x,.4,z));
+  for(const x of[-.6,.6])g.add(box(.4,.2,.1,0xfff3a0,x,.85,1.83));return g}
+function person(c){const g=new THREE.Group();g.add(box(.3,.8,.3,0x333a55,-.2,.4,0),box(.3,.8,.3,0x333a55,.2,.4,0),box(.8,.9,.4,c,0,1.25,0),box(.6,.6,.6,0xd9a57a,0,2,0));return g}
+function label(t){const c=document.createElement('canvas');c.width=256;c.height=64;const x=c.getContext('2d');x.font='bold 40px Tajawal';x.textAlign='center';x.fillStyle='#000';x.fillText(t,128,44);
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));s.scale.set(4,1,1);s.position.y=3;return s}
+const me=person(0xd94a38),myCar=car(0xd94a38);myCar.position.set(3,0,5);scene.add(me,myCar);
+function setBlock(k,c){if(blocks.has(k)){scene.remove(blocks.get(k).mesh);blocks.delete(k)}
+  if(c===null)return;const[x,y,z]=k.split(',').map(Number),mesh=box(1,1,1,COL[c],x,y+.5,z);scene.add(mesh);blocks.set(k,{mesh,c})}
+function load(){try{const d=JSON.parse(localStorage.gc||'{}');for(const k in d)setBlock(k,d[k])}catch{}}
+function edit(build){const x=Math.round(me.position.x+Math.sin(angle)*2),z=Math.round(me.position.z+Math.cos(angle)*2);
+  let y=0;while(blocks.has([x,y,z].join()))y++;if(!build)y--;if(y<0||y>15||Math.abs(x)>49||Math.abs(z)>49)return;
+  const k=[x,y,z].join(),c=build?color:null;setBlock(k,c);
+  if(isOnline)tx({t:'block',k,c});else{const d={};blocks.forEach((v,key)=>d[key]=v.c);try{localStorage.gc=JSON.stringify(d)}catch{}}}
+function info(){$('info').textContent='لون المكعب: '+NAMES[color]}
+function start(){started=true;show('');$('hud').hidden=$('pad').hidden=false;$('fbox').hidden=!isOnline;info()}
+function press(k){if(!started)return;
+  if(k==='KeyE'){if(inCar){inCar=false;me.visible=true;me.position.x+=2.5;speed=0}else if(me.position.distanceTo(myCar.position)<5){inCar=true;me.visible=false;angle=myCar.rotation.y}}
+  if(k==='KeyC'){color=(color+1)%5;info()}
+  if(!inCar&&(k==='KeyB'||k==='KeyX'))edit(k==='KeyB')}
+onkeydown=e=>{if(e.target.tagName==='INPUT')return;keys[e.code]=true;if(!e.repeat)press(e.code)};
+onkeyup=e=>keys[e.code]=false;onblur=()=>{for(const k in keys)keys[k]=false};
+document.querySelectorAll('#pad button').forEach(b=>{const k=b.dataset.k;b.onpointerdown=()=>{keys[k]=true;press(k)};b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[k]=false});
+const clock=new THREE.Clock(),clamp=v=>Math.max(-48,Math.min(48,v));
+(function loop(){requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),.05),f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),t=(keys.KeyA||keys.ArrowLeft?1:0)-(keys.KeyD||keys.ArrowRight?1:0);
+  speed+=((inCar?f*22:f*7)-speed)*Math.min(1,dt*(inCar?2:12));
+  angle+=t*dt*(inCar?2*Math.min(1,Math.abs(speed)/6)*Math.sign(speed):2.8);
+  const who=inCar?myCar:me;
+  who.position.x=clamp(who.position.x+Math.sin(angle)*speed*dt);who.position.z=clamp(who.position.z+Math.cos(angle)*speed*dt);who.rotation.y=angle;
+  if(inCar)me.position.copy(myCar.position);
+  cam.position.set(who.position.x-Math.sin(angle)*10,6,who.position.z-Math.cos(angle)*10);cam.lookAt(who.position.x,1.5,who.position.z);
+  if(isOnline&&started&&(sent+=dt)>.1){sent=0;tx({t:'pos',x:who.position.x,z:who.position.z,r:angle,car:inCar})}
+  R.render(scene,cam)})();
+</script>
+</body>
+</html>
